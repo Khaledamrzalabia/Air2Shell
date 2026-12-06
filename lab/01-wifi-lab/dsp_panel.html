@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Air2Shell - Passive 802.11 RF Spectrum & Airborne DSP Lab</title>
+    <style>
+        :root {
+            --bg-color: #090b10;
+            --surface: #0f131c;
+            --border: #232c3d;
+            --text: #e2e8f0;
+            --text-dim: #94a3b8;
+            --cyan: #38bdf8;
+            --green: #10b981;
+            --amber: #f59e0b;
+            --red: #ef4444;
+            --purple: #a78bfa;
+            --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+        }
+
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body {
+            background-color: var(--bg-color);
+            color: var(--text);
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            font-size: 13px;
+            padding: 20px;
+        }
+
+        header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            border-bottom: 1px solid var(--border);
+            padding-bottom: 16px;
+            margin-bottom: 20px;
+            flex-wrap: wrap;
+            gap: 12px;
+        }
+
+        .title-area h1 {
+            font-size: 18px;
+            font-weight: 700;
+            color: var(--cyan);
+            letter-spacing: 0.5px;
+        }
+
+        .title-area p {
+            color: var(--text-dim);
+            font-size: 12px;
+            margin-top: 4px;
+        }
+
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .toggle-btn {
+            background: #1f2937;
+            border: 1px solid var(--border);
+            color: var(--text);
+            padding: 7px 16px;
+            border-radius: 6px;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            transition: all 0.2s ease;
+        }
+
+        .toggle-btn.active {
+            background: rgba(239, 68, 68, 0.2);
+            border-color: var(--red);
+            color: var(--red);
+            box-shadow: 0 0 12px rgba(239, 68, 68, 0.4);
+        }
+
+        .nav-link {
+            color: var(--cyan);
+            text-decoration: none;
+            font-size: 12px;
+            font-weight: 500;
+        }
+
+        .nav-link:hover { text-decoration: underline; }
+
+        .badge-live {
+            background: rgba(56, 189, 248, 0.15);
+            color: var(--cyan);
+            border: 1px solid var(--cyan);
+            padding: 4px 10px;
+            border-radius: 20px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .grid-stats {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+
+        .stat-card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            padding: 12px 16px;
+        }
+
+        .stat-card .label {
+            color: var(--text-dim);
+            font-size: 11px;
+            text-transform: uppercase;
+            font-weight: 600;
+        }
+
+        .stat-card .value {
+            font-size: 20px;
+            font-weight: 700;
+            margin-top: 6px;
+            font-family: var(--font-mono);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 6px;
+            overflow: hidden;
+            font-family: var(--font-mono);
+        }
+
+        th, td {
+            padding: 10px 14px;
+            text-align: left;
+            border-bottom: 1px solid var(--border);
+        }
+
+        th {
+            background: #16202c;
+            color: var(--text-dim);
+            font-size: 11px;
+            text-transform: uppercase;
+            font-weight: 600;
+        }
+
+        tr:hover td {
+            background: rgba(255, 255, 255, 0.02);
+        }
+
+        .bar-container {
+            display: flex;
+            height: 8px;
+            border-radius: 4px;
+            overflow: hidden;
+            background: #1f2937;
+            width: 100px;
+        }
+
+        .bar-mgt { background: var(--amber); }
+        .bar-ctl { background: var(--purple); }
+        .bar-data { background: var(--cyan); }
+
+        .anomaly-badge {
+            display: inline-block;
+            background: rgba(239, 68, 68, 0.2);
+            color: var(--red);
+            border: 1px solid var(--red);
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 10px;
+            font-weight: 700;
+            animation: pulse 1s infinite alternate;
+        }
+
+        @keyframes pulse {
+            from { opacity: 0.6; }
+            to { opacity: 1; }
+        }
+
+        .rssi-good { color: var(--green); }
+        .rssi-medium { color: var(--amber); }
+        .rssi-weak { color: var(--red); }
+    </style>
+</head>
+<body>
+    <header>
+        <div class="title-area">
+            <h1>Passive 802.11 RF Spectrum & Airborne Traffic Telemetry (DSP Lab)</h1>
+            <p>Monitors airborne frame density, beacon rates, management spikes, throughput, and airtime channel utilization</p>
+        </div>
+        <div class="header-actions">
+            <a href="/" class="nav-link">&larr; Main Dashboard</a>
+            <button id="dsp-exec-btn" class="toggle-btn" style="background: #238636; border-color: rgba(240, 246, 252, 0.1); color: #fff; font-weight: 700;">
+                <span>Attack:</span> <strong id="dsp-exec-text">EXECUTE</strong>
+            </button>
+            <button id="runner-btn" class="toggle-btn" style="display:none;"><strong id="runner-badge"></strong></button>
+            <button id="lab-mode-btn" class="toggle-btn" style="display:none;"><strong id="lab-mode-badge"></strong></button>
+            <button id="mode-toggle" class="toggle-btn">
+                <span>Sampling:</span> <strong id="mode-text">PASSIVE_SCAN (1.0s)</strong>
+            </button>
+            <div class="badge-live" id="conn-badge">DSP Live</div>
+        </div>
+    </header>
+
+    <div class="grid-stats">
+        <div class="stat-card">
+            <div class="label">Detected Networks</div>
+            <div class="value" id="stat-networks">0</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Peak Airborne Rate</div>
+            <div class="value" id="stat-peak-rate">0.0 kbps</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Total Airborne Frames/s</div>
+            <div class="value" id="stat-total-fps">0</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Max Airtime Utilization</div>
+            <div class="value" style="color: var(--cyan);" id="stat-max-airtime">0.0%</div>
+        </div>
+        <div class="stat-card">
+            <div class="label">Management Surges Observed</div>
+            <div class="value" style="color: var(--red);" id="stat-anomalies">0</div>
+        </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1.2fr 1.2fr 0.9fr;gap:12px;margin-bottom:20px;">
+        <div class="stat-card">
+            <div class="label" style="margin-bottom:8px;">Live Airborne Frames/s &amp; Airtime % (60s)</div>
+            <canvas id="dsp-wave-canvas" style="width:100%;height:175px;display:block;background:#060a10;border-radius:4px;"></canvas>
+        </div>
+        <div class="stat-card">
+            <div class="label" style="margin-bottom:8px;">2.4GHz Channel Activity &amp; Signal Strength (RSSI)</div>
+            <canvas id="dsp-chan-canvas" style="width:100%;height:175px;display:block;background:#060a10;border-radius:4px;"></canvas>
+        </div>
+        <div class="stat-card">
+            <div class="label" style="margin-bottom:8px;">802.11 Frame Distribution (Mgmt / Ctl / Data)</div>
+            <canvas id="dsp-ratio-canvas" style="width:100%;height:175px;display:block;background:#060a10;border-radius:4px;"></canvas>
+        </div>
+    </div>
+
+    <table>
+        <thead>
+            <tr>
+                <th>SSID</th>
+                <th>BSSID</th>
+                <th>Ch</th>
+                <th>RSSI</th>
+                <th>Rate (kbps)</th>
+                <th>Frames/s</th>
+                <th>Beacons</th>
+                <th>Mgmt (Spikes)</th>
+                <th>Data</th>
+                <th>Airtime %</th>
+                <th>Frame Type Ratio</th>
+                <th>Surge Status</th>
+            </tr>
+        </thead>
+        <tbody id="table-body">
+            <tr>
+                <td colspan="12" style="text-align: center; color: var(--text-dim); padding: 30px;">
+                    Listening for live airborne frame metrics from dsp_stream.jsonl...
+                </td>
+            </tr>
+        </tbody>
+    </table>
+
+    <script>
+        const networks = {};
+        let totalAnomalies = 0;
+        let peakRate = 0;
+        let maxAirtime = 0;
+        let isActiveSampling = false;
+
+        const tableBody = document.getElementById('table-body');
+        const statNetworks = document.getElementById('stat-networks');
+        const statPeakRate = document.getElementById('stat-peak-rate');
+        const statTotalFps = document.getElementById('stat-total-fps');
+        const statMaxAirtime = document.getElementById('stat-max-airtime');
+        const statAnomalies = document.getElementById('stat-anomalies');
+        const modeToggle = document.getElementById('mode-toggle');
+        const modeText = document.getElementById('mode-text');
+        const connBadge = document.getElementById('conn-badge');
+        const labModeBtn = document.getElementById('lab-mode-btn');
+        const labModeBadge = document.getElementById('lab-mode-badge');
+        const runnerBtn = document.getElementById('runner-btn');
+        const runnerBadge = document.getElementById('runner-badge');
+        const dspExecBtn = document.getElementById('dsp-exec-btn');
+        const dspExecText = document.getElementById('dsp-exec-text');
+
+        let isDemoActive = false;
+
+        async function fetchDemoExecStatus() {
+            try {
+                const res = await fetch('/api/demo/status');
+                if (res.ok) {
+                    const data = await res.json();
+                    updateDspExecUI(data.running);
+                }
+            } catch (err) {}
+        }
+
+        function updateDspExecUI(running) {
+            isDemoActive = running;
+            if (running) {
+                dspExecText.textContent = 'STOP';
+                dspExecBtn.style.background = '#da3633';
+                dspExecBtn.classList.add('active');
+            } else {
+                dspExecText.textContent = 'EXECUTE';
+                dspExecBtn.style.background = '#238636';
+                dspExecBtn.classList.remove('active');
+            }
+        }
+
+        dspExecBtn.addEventListener('click', async () => {
+            const endpoint = isDemoActive ? '/api/demo/stop' : '/api/demo/start';
+            try {
+                const res = await fetch(endpoint, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({})
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.status === 'started' || data.status === 'already_running') {
+                        updateDspExecUI(true);
+                    } else {
+                        updateDspExecUI(false);
+                    }
+                }
+            } catch (err) {
+                console.error("Demo toggle failed:", err);
+            }
+        });
+
+        fetchDemoExecStatus();
+        setInterval(fetchDemoExecStatus, 2000);
+
+        let isRunnerActive = false;
+
+        async function fetchRunnerStatus() {
+            try {
+                const res = await fetch('/api/runner/status');
+                if (res.ok) {
+                    const data = await res.json();
+                    updateRunnerUI(data.running);
+                }
+            } catch (err) {}
+        }
+
+        function updateRunnerUI(running) {
+            isRunnerActive = running;
+            if (running) {
+                runnerBadge.textContent = 'RUNNING';
+                runnerBadge.style.color = 'var(--green)';
+                runnerBtn.style.borderColor = 'var(--green)';
+                runnerBtn.classList.add('active');
+            } else {
+                runnerBadge.textContent = 'STOPPED';
+                runnerBadge.style.color = 'var(--amber)';
+                runnerBtn.style.borderColor = 'var(--purple)';
+                runnerBtn.classList.remove('active');
+            }
+        }
+
+        runnerBtn.addEventListener('click', async () => {
+            const endpoint = isRunnerActive ? '/api/runner/stop' : '/api/runner/start';
+            try {
+                const res = await fetch(endpoint, { method: 'POST' });
+                if (res.ok) {
+                    const data = await res.json();
+                    if (data.status === 'started' || data.status === 'already_running') {
+                        updateRunnerUI(true);
+                    } else {
+                        updateRunnerUI(false);
+                    }
+                }
+            } catch (err) {
+                console.error("Runner toggle failed:", err);
+            }
+        });
+
+        // Removed hidden-button runner polling; unified under /api/modules
+
+        let currentLabMode = 'normal';
+
+        async function fetchInitialLabMode() {
+            try {
+                const res = await fetch('/api/mode');
+                if (res.ok) {
+                    const data = await res.json();
+                    updateLabModeBadge(data.mode);
+                }
+            } catch (err) {}
+        }
+
+        function updateLabModeBadge(mode) {
+            currentLabMode = mode;
+            if (mode === 'active') {
+                labModeBadge.textContent = 'ACTIVE';
+                labModeBadge.style.color = 'var(--red)';
+                labModeBtn.style.borderColor = 'var(--red)';
+            } else {
+                labModeBadge.textContent = 'NORMAL';
+                labModeBadge.style.color = 'var(--green)';
+                labModeBtn.style.borderColor = 'var(--cyan)';
+            }
+        }
+
+        labModeBtn.addEventListener('click', async () => {
+            const nextMode = currentLabMode === 'normal' ? 'active' : 'normal';
+            try {
+                const res = await fetch('/api/mode', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mode: nextMode })
+                });
+                if (res.ok) {
+                    const data = await res.json();
+                    updateLabModeBadge(data.mode);
+                }
+            } catch (err) {
+                console.error("Failed to update lab mode:", err);
+            }
+        });
+
+        fetchInitialLabMode();
+
+        modeToggle.addEventListener('click', async () => {
+            isActiveSampling = !isActiveSampling;
+            const targetMode = isActiveSampling ? 'ACTIVE_SAMPLING' : 'PASSIVE_SCAN';
+
+            try {
+                const res = await fetch('/api/dsp/mode', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ mode: targetMode })
+                });
+                if (res.ok) {
+                    updateModeUI(targetMode);
+                }
+            } catch (err) {
+                console.error("Failed to toggle mode:", err);
+            }
+        });
+
+        function updateModeUI(mode) {
+            if (mode === 'ACTIVE_SAMPLING') {
+                modeToggle.classList.add('active');
+                modeText.textContent = 'ACTIVE_SAMPLING (250ms)';
+            } else {
+                modeToggle.classList.remove('active');
+                modeText.textContent = 'PASSIVE_SCAN (1.0s)';
+            }
+        }
+
+        function formatRssi(val) {
+            if (val === null || val === undefined) return '<span style="color:gray;">N/A</span>';
+            let cls = 'rssi-weak';
+            if (val >= -60) cls = 'rssi-good';
+            else if (val >= -75) cls = 'rssi-medium';
+            return `<span class="${cls}">${val} dBm</span>`;
+        }
+
+        function renderTable() {
+            const list = Object.values(networks);
+            statNetworks.textContent = list.length;
+
+            let totalFps = 0;
+            list.forEach(n => {
+                totalFps += (n.frames_per_sec || 0);
+                if (n.airtime_pct > maxAirtime) maxAirtime = n.airtime_pct;
+            });
+
+            statTotalFps.textContent = Math.round(totalFps);
+            statPeakRate.textContent = `${peakRate.toFixed(1)} kbps`;
+            statMaxAirtime.textContent = `${maxAirtime.toFixed(1)}%`;
+            statAnomalies.textContent = totalAnomalies;
+
+            if (list.length === 0) return;
+
+            tableBody.innerHTML = list.map(n => {
+                const f = n.frames || {};
+                const total = f.total || 1;
+                const mPct = ((f.management_frames || 0) / total) * 100;
+                const cPct = ((f.control_frames || 0) / total) * 100;
+                const dPct = ((f.data_frames || 0) / total) * 100;
+
+                let surgeTag = '<span style="color: var(--text-dim); font-size: 11px;">Normal</span>';
+                if (n.surge_detected) {
+                    surgeTag = '<span class="anomaly-badge">SURGE / MGMT BURST</span>';
+                }
+
+                return `
+                    <tr>
+                        <td><strong>${escapeHtml(n.ssid || 'Hidden')}</strong></td>
+                        <td>${escapeHtml(n.bssid)}</td>
+                        <td><span style="color: var(--cyan);">${escapeHtml(n.channel || 'N/A')}</span></td>
+                        <td>${formatRssi(n.rssi_avg_dbm)}</td>
+                        <td>${escapeHtml(n.airborne_rate_kbps)}</td>
+                        <td><strong>${escapeHtml(n.frames_per_sec)}</strong></td>
+                        <td>${escapeHtml(f.beacon_frames || 0)}</td>
+                        <td><strong style="color: ${(f.auth_deauth_spikes || 0) > 0 ? 'var(--red)' : 'inherit'};">${escapeHtml(f.management_frames || 0)} (${escapeHtml(f.auth_deauth_spikes || 0)})</strong></td>
+                        <td>${escapeHtml(f.data_frames || 0)}</td>
+                        <td><strong>${escapeHtml(n.airtime_pct)}%</strong></td>
+                        <td>
+                            <div class="bar-container" title="Mgt: ${Math.round(mPct)}%, Ctl: ${Math.round(cPct)}%, Data: ${Math.round(dPct)}%">
+                                <div class="bar-mgt" style="width: ${Math.min(100, Math.max(0, mPct))}%;"></div>
+                                <div class="bar-ctl" style="width: ${Math.min(100, Math.max(0, cPct))}%;"></div>
+                                <div class="bar-data" style="width: ${Math.min(100, Math.max(0, dPct))}%;"></div>
+                            </div>
+                        </td>
+                        <td>${surgeTag}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function escapeHtml(str) {
+            return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        }
+
+        function handleEvent(data) {
+            if (data.event === 'airborne_metrics' && data.bssid) {
+                networks[data.bssid] = data;
+                if (data.airborne_rate_kbps > peakRate) {
+                    peakRate = data.airborne_rate_kbps;
+                }
+                if (data.surge_detected) {
+                    totalAnomalies++;
+                }
+                if (data.mode) {
+                    updateModeUI(data.mode);
+                }
+                renderTable();
+                drawDspCharts();
+            }
+        }
+
+        const fpsHistory = new Array(60).fill(0);
+        const airHistory = new Array(60).fill(0);
+
+        function drawDspCharts() {
+            const list = Object.values(networks);
+            let sumFps = 0, topAir = 0, sumMgmt = 0, sumCtl = 0, sumData = 0;
+            list.forEach(n => {
+                sumFps += (n.frames_per_sec || 0);
+                if ((n.airtime_pct || 0) > topAir) topAir = n.airtime_pct || 0;
+                const f = n.frames || {};
+                sumMgmt += (f.management_frames || 0);
+                sumCtl += (f.control_frames || 0);
+                sumData += (f.data_frames || 0);
+            });
+            fpsHistory.push(sumFps); fpsHistory.shift();
+            airHistory.push(topAir); airHistory.shift();
+
+            // 1. Waveform Chart
+            const wc = document.getElementById('dsp-wave-canvas');
+            const wctx = wc.getContext('2d');
+            if (wc.width !== wc.clientWidth) wc.width = wc.clientWidth;
+            if (wc.height !== wc.clientHeight) wc.height = wc.clientHeight;
+            wctx.clearRect(0, 0, wc.width, wc.height);
+            const maxF = Math.max(10, ...fpsHistory);
+            const drawLine = (arr, maxV, col) => {
+                wctx.strokeStyle = col; wctx.lineWidth = 2; wctx.beginPath();
+                arr.forEach((v, i) => {
+                    const x = (i / 59) * wc.width;
+                    const y = wc.height - 12 - (v / maxV) * (wc.height - 28);
+                    if (i === 0) wctx.moveTo(x, y); else wctx.lineTo(x, y);
+                });
+                wctx.stroke();
+            };
+            drawLine(fpsHistory, maxF, '#38bdf8');
+            drawLine(airHistory, 100, '#4ade80');
+            wctx.font = '10px monospace';
+            wctx.fillStyle = '#38bdf8'; wctx.fillText('● Frames/s', 8, 14);
+            wctx.fillStyle = '#4ade80'; wctx.fillText('● Airtime %', 85, 14);
+
+            // 2. Channel / RSSI Chart
+            const cc = document.getElementById('dsp-chan-canvas');
+            const cctx = cc.getContext('2d');
+            if (cc.width !== cc.clientWidth) cc.width = cc.clientWidth;
+            if (cc.height !== cc.clientHeight) cc.height = cc.clientHeight;
+            cctx.clearRect(0, 0, cc.width, cc.height);
+            const aps = list.slice(0, 10);
+            if (aps.length > 0) {
+                const bw = Math.max(14, (cc.width - 24) / aps.length - 8);
+                aps.forEach((ap, idx) => {
+                    const rssi = ap.rssi_avg_dbm ?? -80;
+                    const pct = Math.max(0.1, Math.min(1, (rssi + 100) / 70));
+                    const bh = pct * (cc.height - 42);
+                    const x = 12 + idx * (bw + 8);
+                    const y = cc.height - 22 - bh;
+                    cctx.fillStyle = rssi >= -60 ? '#4ade80' : (rssi >= -75 ? '#f59e0b' : '#ef4444');
+                    cctx.fillRect(x, y, bw, bh);
+                    cctx.fillStyle = '#e6edf3'; cctx.font = '9px monospace';
+                    cctx.fillText((ap.ssid || ap.bssid || '').slice(0, 7), x, cc.height - 8);
+                    cctx.fillStyle = '#38bdf8';
+                    cctx.fillText(`C${ap.channel || '?'}`, x, y - 4);
+                });
+            }
+
+            // 3. Frame Ratio Donut
+            const rc = document.getElementById('dsp-ratio-canvas');
+            const rctx = rc.getContext('2d');
+            if (rc.width !== rc.clientWidth) rc.width = rc.clientWidth;
+            if (rc.height !== rc.clientHeight) rc.height = rc.clientHeight;
+            rctx.clearRect(0, 0, rc.width, rc.height);
+            const tot = Math.max(1, sumMgmt + sumCtl + sumData);
+            const slices = [
+                { val: sumMgmt, col: '#f59e0b', lbl: 'Mgmt' },
+                { val: sumCtl, col: '#38bdf8', lbl: 'Ctrl' },
+                { val: sumData, col: '#4ade80', lbl: 'Data' }
+            ];
+            let start = -Math.PI / 2;
+            const cx = rc.width / 2 - 30, cy = rc.height / 2, rad = Math.min(cx, cy) - 14;
+            slices.forEach((s, i) => {
+                const ang = (s.val / tot) * Math.PI * 2;
+                rctx.beginPath();
+                rctx.moveTo(cx, cy);
+                rctx.arc(cx, cy, Math.max(10, rad), start, start + ang);
+                rctx.closePath();
+                rctx.fillStyle = s.col;
+                rctx.fill();
+                start += ang;
+                rctx.fillStyle = s.col; rctx.font = '11px monospace';
+                rctx.fillText(`● ${s.lbl}: ${s.val}`, cx + rad + 18, 45 + i * 24);
+            });
+            rctx.beginPath(); rctx.arc(cx, cy, Math.max(5, rad * 0.52), 0, Math.PI * 2);
+            rctx.fillStyle = '#060a10'; rctx.fill();
+        }
+
+        // Hydrate immediately from /api/snapshot and auto-start dsp_stream if idle
+        (async function initDspView() {
+            try {
+                const snapRes = await fetch('/api/snapshot');
+                if (snapRes.ok) {
+                    const snap = await snapRes.json();
+                    (snap.events || []).forEach(ev => handleEvent(ev));
+                }
+            } catch (e) {}
+            try {
+                const res = await fetch('/api/modules');
+                if (!res.ok) return;
+                const d = await res.json();
+                const byId = {};
+                (d.modules || []).forEach(m => { byId[m.module_id] = m; });
+                if (!byId['dsp_stream']?.running && !byId['frame_runner']?.running && !byId['lab_demo']?.running && !byId['evil_twin']?.running) {
+                    await fetch('/api/modules/dsp_stream/start', { method: 'POST' });
+                }
+            } catch (e) {}
+        })();
+
+        setInterval(drawDspCharts, 1000);
+
+        const evtSource = new EventSource('/events');
+        evtSource.onmessage = (e) => {
+            try {
+                const data = JSON.parse(e.data);
+                handleEvent(data);
+            } catch (err) {}
+        };
+
+        evtSource.onerror = () => {
+            connBadge.style.borderColor = 'var(--red)';
+            connBadge.style.color = 'var(--red)';
+            connBadge.textContent = 'Disconnected';
+        };
+
+        evtSource.onopen = () => {
+            connBadge.style.borderColor = 'var(--cyan)';
+            connBadge.style.color = 'var(--cyan)';
+            connBadge.textContent = 'DSP Live';
+        };
+    </script>
+</body>
+</html>

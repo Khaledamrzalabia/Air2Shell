@@ -1,0 +1,15 @@
+# Runtime logs, PIDs, state, and local config
+lab/outputs/
+lab/run/
+lab/config.env
+**/__pycache__/
+*.pyc
+*.log
+*.jsonl
+*.tmp
+.deps_verified
+
+# Editor/tooling scratch & backups
+*.bak
+lab/.impeccable/
+lab/.taste-skill/

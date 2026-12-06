@@ -1,0 +1,26 @@
+# Enforce LF line endings in the repository for all text files, so shell and
+# Python scripts stay LF when checked out on Kali Linux. A CRLF shebang
+# (#!/usr/bin/env bash\r) breaks with "bad interpreter: ...^M".
+* text=auto eol=lf
+
+# Scripts, configs and web assets — always LF
+*.sh    text eol=lf
+*.py    text eol=lf
+*.env   text eol=lf
+*.conf  text eol=lf
+*.html  text eol=lf
+*.css   text eol=lf
+*.js    text eol=lf
+*.json  text eol=lf
+*.md    text eol=lf
+
+# Binary assets — never apply line-ending or text normalization
+*.woff2 binary
+*.woff  binary
+*.ttf   binary
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.pcap  binary

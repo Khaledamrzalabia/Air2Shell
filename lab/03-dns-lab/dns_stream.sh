@@ -18,16 +18,8 @@ LOG_FILE="$OUTPUT_DIR/dns_lab.log"
 
 mkdir -p "$OUTPUT_DIR"
 
-log() {
-    local level="$1"
-    shift
-    local msg="$*"
-    local timestamp
-    timestamp="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-    local formatted="[$timestamp] [$level] $msg"
-    printf "%s\n" "$formatted"
-    printf "%s\n" "$formatted" >> "$LOG_FILE"
-}
+# Shared helpers: log, a2s_now, a2s_require_root, a2s_require_cmds, a2s_load_config.
+. "$LAB_ROOT/core/lib.sh"
 
 # 1. Root check
 if [ "$(id -u)" -ne 0 ]; then

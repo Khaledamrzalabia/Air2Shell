@@ -19,16 +19,8 @@ POLL_INTERVAL=2
 
 mkdir -p "$OUTPUT_DIR"
 
-log() {
-    local level="$1"
-    shift
-    local msg="$*"
-    local timestamp
-    timestamp="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-    local formatted="[$timestamp] [$level] $msg"
-    printf "%s\n" "$formatted"
-    printf "%s\n" "$formatted" >> "$LOG_FILE"
-}
+# Shared helpers: log, a2s_now, a2s_require_root, a2s_require_cmds, a2s_load_config.
+. "$LAB_ROOT/core/lib.sh"
 
 if ! command -v adb >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
     log "ERROR" "'adb' and 'jq' are required for device telemetry monitoring."

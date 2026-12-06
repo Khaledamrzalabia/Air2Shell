@@ -18,16 +18,8 @@ JSON_FILE="$OUTPUT_DIR/interface_status.json"
 mkdir -p "$OUTPUT_DIR"
 
 # Logging helper: outputs to stdout and appends to setup_check.log
-log() {
-    local level="$1"
-    shift
-    local msg="$*"
-    local timestamp
-    timestamp="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
-    local formatted="[$timestamp] [$level] $msg"
-    printf "%s\n" "$formatted"
-    printf "%s\n" "$formatted" >> "$LOG_FILE"
-}
+# Shared helpers: log, a2s_now, a2s_require_root, a2s_require_cmds, a2s_load_config.
+. "$LAB_ROOT/core/lib.sh"
 
 log "INFO" "Starting wireless environment setup check..."
 log "INFO" "Lab root directory: $LAB_ROOT"

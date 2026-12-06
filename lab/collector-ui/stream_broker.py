@@ -809,6 +809,10 @@ class BrokerHTTPHandler(BaseHTTPRequestHandler):
             return self.serve_html(HTML_PATH)
         if path in ("/dsp", "/dsp_panel.html"):
             return self.serve_html(DSP_HTML_PATH)
+        # Static dashboard assets (split-out CSS/JS and the offline-bundled fonts),
+        # served from the collector-ui directory with strict path-traversal protection.
+        if path.endswith((".css", ".js", ".woff2", ".woff", ".ttf", ".png", ".svg", ".ico")):
+            return self.serve_static(path)
         if path == "/events":
             return self.serve_sse()
         if path == "/health":
@@ -951,6 +955,40 @@ class BrokerHTTPHandler(BaseHTTPRequestHandler):
             return self._send_json(200, {"ws_port": _WS_PORT})
 
         self._send_json(404, {"error": f"Not found: {path}"})
+
+    STATIC_TYPES = {
+        ".css": "text/css; charset=utf-8",
+        ".js": "application/javascript; charset=utf-8",
+        ".woff2": "font/woff2",
+        ".woff": "font/woff",
+        ".ttf": "font/ttf",
+        ".png": "image/png",
+        ".svg": "image/svg+xml; charset=utf-8",
+        ".ico": "image/x-icon",
+    }
+
+    def serve_static(self, url_path):
+        """Serve a static asset from the collector-ui dir; reject path traversal."""
+        rel = url_path.lstrip("/").split("?")[0]
+        base = os.path.realpath(SCRIPT_DIR)
+        target = os.path.realpath(os.path.join(base, rel))
+        if not (target == base or target.startswith(base + os.sep)) or not os.path.isfile(target):
+            self.send_response(404)
+            self.end_headers()
+            self.wfile.write(b"Not found.")
+            return
+        ext = os.path.splitext(target)[1].lower()
+        ctype = self.STATIC_TYPES.get(ext, "application/octet-stream")
+        try:
+            with open(target, "rb") as f:
+                content = f.read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(content)))
+            self.end_headers()
+            self.wfile.write(content)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
 
     def _serve_awareness(self, cloned_path):
         """Serve the custom portal file if present, else the neutral built-in page."""

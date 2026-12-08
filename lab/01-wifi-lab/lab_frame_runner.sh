@@ -16,11 +16,9 @@ DSP_STREAM="$OUTPUT_DIR/dsp_stream.jsonl"
 mkdir -p "$OUTPUT_DIR"
 
 # 1. Load configuration if present
-if [ -f "$CONFIG_FILE" ]; then
-    set -a
-    . "$CONFIG_FILE"
-    set +a
-fi
+# shellcheck disable=SC1090
+. "$LAB_ROOT/core/lib.sh"
+a2s_load_config
 
 C_RESET="\033[0m"
 C_BOLD="\033[1m"

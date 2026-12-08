@@ -34,7 +34,7 @@ class KillChain:
         self.target_ssid: Optional[str] = None
         self.target_channel: Optional[str] = None
         self.target_client: Optional[str] = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self.timeline: list = []   # list of {ts, state, note}
@@ -82,10 +82,13 @@ class KillChain:
             return {"ok": True, "state": self.state.value, "target": {"bssid": bssid, "ssid": ssid, "channel": channel}}
 
     def abort(self) -> Dict[str, Any]:
-        self._stop_event.set()
-        self._stop_all_attack_modules()
-        self.state = ChainState.ABORTED
-        self._emit("Campaign aborted by operator", "warn")
+        with self._lock:
+            was_active = self.state not in (ChainState.IDLE, ChainState.COMPLETE, ChainState.ABORTED)
+            self._stop_event.set()
+            self.state = ChainState.ABORTED
+        if was_active:
+            self._stop_all_attack_modules()
+            self._emit("Campaign aborted by operator", "warn")
         return {"ok": True, "state": self.state.value}
 
     def get_status(self) -> Dict[str, Any]:
@@ -104,7 +107,7 @@ class KillChain:
         # offensive first, then recon telemetry.
         for mid in [
             "lab_demo", "frame_runner", "evil_twin", "arp_spoof",
-            "net_forward", "dns_service", "mitm_stream", "dsp_stream", "wifi_stream",
+            "net_forward", "dns_service", "dns_stream", "mitm_stream", "dsp_stream", "wifi_stream",
         ]:
             try:
                 self.proc_manager.stop(mid)
@@ -116,7 +119,7 @@ class KillChain:
         try:
             # --- Phase 1: RECON ---
             self._emit("Phase 1 RECON: Starting passive Wi-Fi sensor scan", "info")
-            self.proc_manager.start("wifi_stream")
+            # Single-radio safe: start dsp_stream (monitor) without immediately colliding with wifi_stream (managed)
             self.proc_manager.start("dsp_stream")
             self._wait(12)  # Allow 12s for initial target detection
             if self._stopped():
@@ -154,7 +157,7 @@ class KillChain:
             self._transition(ChainState.INTERCEPT, "DNS spoofer + NAT forwarding active — awaiting target association")
             self.proc_manager.start("net_forward")
             self.proc_manager.start("dns_service")
-            self.proc_manager.start("arp_spoof")
+            self.proc_manager.start("dns_stream")
             self._wait(5)
             if self._stopped():
                 return
@@ -182,8 +185,4 @@ class KillChain:
         self._stop_event.wait(timeout=seconds)
 
     def _stopped(self) -> bool:
-        if self._stop_event.is_set():
-            self._transition(ChainState.ABORTED, "Stop signal received")
-            self._stop_all_attack_modules()
-            return True
-        return False
+        return self._stop_event.is_set()

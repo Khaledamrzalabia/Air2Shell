@@ -340,12 +340,12 @@ async function togglePassiveSensor(modId) {
 
 // ================= TACTICAL OFFENSIVE LAUNCHPAD LOGIC =================
 const ATTACK_DEFS = [
-  { id: 'lab_demo', name: '① BEACON / DEAUTH LAB', desc: 'Wireless: 802.11 Frame Runner & AP', color: 'red', icon: '🔴' },
-  { id: 'evil_twin', name: '② ROGUE AP (EVIL TWIN)', desc: 'Wireless: Awareness AP + DHCP Sniff', color: 'amber', icon: '🟠' },
-  { id: 'dns_service', name: '③ DNS SPOOFER', desc: 'On AP: dnsmasq Port 53 Override', color: 'purple', icon: 'purple' },
-  { id: 'arp_spoof', name: '④ ARP CACHE POISON', desc: 'LAN: L2 Neighbor Hijack & MITM', color: 'amber', icon: '🟡' },
-  { id: 'net_forward', name: '⑤ NAT & IP ROUTING', desc: 'LAN: iptables Kernel Forwarding', color: 'cyan', icon: '🔵' },
-  { id: 'device_link', name: '⑥ ADB SCREEN MIRROR', desc: 'Impact: Android Test Device Link', color: 'green', icon: '🟢' }
+  { id: 'lab_demo', name: '01 // 802.11 FRAME & AP LAB', desc: 'Wireless: 802.11 Frame Runner & AP', color: 'red', icon: 'RF' },
+  { id: 'evil_twin', name: '02 // AWARENESS AP + DHCP', desc: 'Wireless: Awareness AP + DHCP Telemetry', color: 'amber', icon: 'AP' },
+  { id: 'dns_service', name: '03 // DNS OVERRIDE LAB', desc: 'On AP: Scoped Port 53 Override', color: 'purple', icon: 'DNS' },
+  { id: 'arp_spoof', name: '04 // L2 ARP INTERCEPT', desc: 'LAN: L2 Neighbor Telemetry & MITM', color: 'amber', icon: 'ARP' },
+  { id: 'net_forward', name: '05 // NAT & IP ROUTING', desc: 'LAN: Scoped Kernel Forwarding', color: 'cyan', icon: 'NAT' },
+  { id: 'device_link', name: '06 // DEVICE SCREEN MIRROR', desc: 'Simulation: Authorized Test Device Link', color: 'green', icon: 'DEV' }
 ];
 
 async function toggleAttack(modId) {
@@ -368,17 +368,18 @@ async function toggleAttack(modId) {
 }
 
 async function stopAllAttacks() {
-  const running = ATTACK_DEFS.filter(a => sensorStates[a.id]?.running);
-  if (running.length === 0) {
-    pushToast('DISARM', 'No active offensive operations to stop', 'info');
-    return;
+  try {
+    await fetch('/api/campaign/abort', { method: 'POST' });
+    const res = await fetch('/api/system/disarm', { method: 'POST' });
+    const data = await res.json();
+    if (res.ok && data.ok !== false) {
+      pushToast('DISARM COMPLETE', data.status || 'System fully disarmed and restored', 'warn');
+    } else {
+      pushToast('DISARM WARNING', data.error || 'Partial disarm', 'crit');
+    }
+  } catch (err) {
+    pushToast('NETWORK FAULT', err.message, 'crit');
   }
-  for (const a of running) {
-    try {
-      await fetch(`/api/modules/${a.id}/stop`, { method: 'POST' });
-    } catch (e) {}
-  }
-  pushToast('DISARM COMPLETE', 'All offensive modules signaled stop', 'warn');
   await refreshSensors();
   refreshArpHosts();
   updateAttackDock();
@@ -1290,7 +1291,10 @@ function connectSSE() {
     const txt = document.getElementById('conn-txt');
     if (txt) { txt.textContent = 'ONLINE (LIVE SYNC)'; txt.style.color = 'var(--emerald)'; }
   };
-  sse.onmessage = (e) => { try { handleEvent(JSON.parse(e.data)); } catch (err) {} };
+  sse.onmessage = (e) => {
+    if (_wsConn && _wsConn.readyState === WebSocket.OPEN) return;
+    try { handleEvent(JSON.parse(e.data)); } catch (err) {}
+  };
   sse.onerror = () => {
     document.getElementById('conn-led').className = 'led';
     const txt = document.getElementById('conn-txt');
@@ -1546,7 +1550,7 @@ async function executeCloneFromModal() {
     showStatus(`✖ ${e.message}`, 'var(--red, #ff1e42)');
     pushToast('NETWORK FAULT', e.message, 'crit');
   } finally {
-    if (submitBtn) { submitBtn.disabled = false; submitBtn.innerHTML = '⚡ CLONE &amp; ARM DNS'; }
+    if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'STAGE PORTAL & ARM DNS'; }
   }
 }
 
@@ -1674,10 +1678,22 @@ function updateAmbientLighting(anyAttackActive) {
 let _wsConn = null;
 let _wsReconnectTimer = null;
 
-function connectWS() {
+async function connectWS() {
   try {
-    const wsPort = (parseInt(location.port) || 8080) + 1;
-    const wsUrl = `ws://${location.hostname}:${wsPort}/ws`;
+    let wsPort = (parseInt(location.port, 10) || (location.protocol === 'https:' ? 443 : 80)) + 1;
+    try {
+      const r = await fetch('/api/ws_port');
+      if (r.ok) {
+        const info = await r.json();
+        if (info.ws_port) wsPort = info.ws_port;
+        if (info.sim_mode) {
+          const rfEl = document.getElementById('posture-rf');
+          if (rfEl) rfEl.textContent = 'MODE: SIMULATION (--sim)';
+        }
+      }
+    } catch (_) {}
+    const wsProto = location.protocol === 'https:' ? 'wss' : 'ws';
+    const wsUrl = `${wsProto}://${location.hostname}:${wsPort}/ws`;
     const ws = new WebSocket(wsUrl);
     ws.onopen = () => {
       _wsConn = ws;
@@ -1718,13 +1734,58 @@ function animateCount(el, to) {
   })(t0);
 }
 
-(function runBootSequence() {
+async function verifyDefense() {
+  try {
+    const res = await fetch('/api/defense/verify');
+    if (!res.ok) throw new Error('Defense endpoint unreachable');
+    const data = await res.json();
+    const c = data.checks || {};
+    const alerts = [];
+    if (c.duplicate_ssid_alert) {
+      alerts.push('ROGUE AP ALERT: Duplicate SSID (' + c.duplicate_ssids.map(x => x.ssid).join(', ') + ')');
+    }
+    if (c.arp_spoof_alert) {
+      alerts.push('ARP ANOMALY: Shared MAC across multiple IPs');
+    }
+    if (c.ip_forward === '1') {
+      alerts.push('KERNEL: ip_forward=1 active');
+    }
+    const summary = alerts.length
+      ? alerts.join(' | ')
+      : `NOMINAL — No Rogue SSID or ARP anomalies detected (DNS target: ${c.dns_target_domain || 'portal.lab'})`;
+    pushToast('PURPLE-TEAM DEFENSE VERIFY', summary, alerts.length ? 'crit' : 'info');
+  } catch (err) {
+    pushToast('DEFENSE CHECK FAILED', err.message, 'crit');
+  }
+}
+
+function exportLabReport() {
+  window.open('/api/report/export', '_blank');
+  pushToast('LAB REPORT', 'Exporting academic evidence bundle (JSON)...', 'info');
+}
+
+(async function runBootSequence() {
   const seq = document.getElementById('boot-seq');
   if (!seq) return;
   const checks = [...document.querySelectorAll('#boot-checks .boot-check')];
-  checks.forEach((c, i) => setTimeout(() => c.classList.add('show'), 250 + i * 320));
+  let healthy = false;
+  try {
+    const r = await fetch('/health', { cache: 'no-store' });
+    healthy = r.ok;
+  } catch (_) {
+    healthy = false;
+  }
+  checks.forEach((c, i) => {
+    setTimeout(() => {
+      if (!healthy && i === checks.length - 1) {
+        const badge = c.querySelector('.ok');
+        if (badge) { badge.textContent = 'OFFLINE'; badge.style.color = 'var(--crimson)'; }
+      }
+      c.classList.add('show');
+    }, 150 + i * 180);
+  });
   const bar = document.getElementById('boot-bar-fill');
-  if (bar) setTimeout(() => { bar.style.width = '100%'; }, 200);
-  const total = 250 + checks.length * 320 + 450;
-  setTimeout(() => { seq.classList.add('done'); setTimeout(() => seq.remove(), 700); }, total);
+  if (bar) setTimeout(() => { bar.style.width = '100%'; }, 100);
+  const total = 150 + checks.length * 180 + 350;
+  setTimeout(() => { seq.classList.add('done'); setTimeout(() => seq.remove(), 500); }, total);
 })();

@@ -9,7 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LAB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG_FILE="$LAB_ROOT/config.env"
-[ -f "$CONFIG_FILE" ] && set -a && . "$CONFIG_FILE" && set +a
+
 
 OUTPUT_DIR="$LAB_ROOT/outputs/mitm"
 STREAM_FILE="$OUTPUT_DIR/traffic_stream.jsonl"
@@ -19,6 +19,7 @@ mkdir -p "$OUTPUT_DIR"
 
 # Shared helpers: log, a2s_now, a2s_require_root, a2s_require_cmds, a2s_load_config.
 . "$LAB_ROOT/core/lib.sh"
+a2s_load_config
 
 # 1. Root check
 if [ "$(id -u)" -ne 0 ]; then

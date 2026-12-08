@@ -1,0 +1,39 @@
+name: Air2Shell CI
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Python syntax check
+        run: python3 -m py_compile $(find lab tests -name '*.py')
+
+      - name: Bash syntax check & executable bit check
+        run: |
+          for f in $(find lab -name '*.sh' | sort); do
+            bash -n "$f"
+            test -x "$f" || { echo "Missing +x on $f"; exit 1; }
+          done
+
+      - name: JavaScript syntax check
+        run: node --check lab/collector-ui/app.js
+
+      - name: Run unit tests
+        run: python3 -m unittest discover -s tests -v

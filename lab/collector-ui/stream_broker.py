@@ -16,6 +16,8 @@ import hashlib
 import base64
 import struct
 import socket
+import secrets
+import random
 import urllib.parse
 from typing import Dict, Any
 from collections import deque
@@ -97,6 +99,36 @@ SUBSCRIBERS = set()
 SUBSCRIBERS_LOCK = threading.Lock()
 RUNNING = True
 CURRENT_LAB_MODE = "normal"
+BROKER_TOKEN = secrets.token_urlsafe(24)
+SIM_MODE = False
+_PORTAL_PORT: int = 0
+
+
+def _is_loopback(addr: str) -> bool:
+    return addr in ("127.0.0.1", "::1", "::ffff:127.0.0.1")
+
+
+def _write_broker_token(lab_root: str, token: str) -> str:
+    run_dir = os.path.join(lab_root, "run")
+    os.makedirs(run_dir, exist_ok=True)
+    tok_path = os.path.join(run_dir, "broker.token")
+    with open(tok_path, "w", encoding="utf-8") as tf:
+        tf.write(token + "\n")
+    try:
+        os.chmod(tok_path, 0o600)
+    except OSError:
+        pass
+    return tok_path
+
+
+def _recv_exact(conn: socket.socket, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = conn.recv(n - len(buf))
+        if not chunk:
+            return b""
+        buf.extend(chunk)
+    return bytes(buf)
 
 # --- Ring Buffer for WebSocket replay ---
 class RingBuffer:
@@ -293,7 +325,7 @@ class WebSocketServer:
             conn.settimeout(60)
             while RUNNING:
                 try:
-                    header = conn.recv(2)
+                    header = _recv_exact(conn, 2)
                     if len(header) < 2:
                         break
                     opcode = header[0] & 0x0F
@@ -302,15 +334,24 @@ class WebSocketServer:
                     masked = bool(header[1] & 0x80)
                     payload_len = header[1] & 0x7F
                     if payload_len == 126:
-                        ext = conn.recv(2)
+                        ext = _recv_exact(conn, 2)
+                        if len(ext) < 2:
+                            break
                         payload_len = struct.unpack(">H", ext)[0]
                     elif payload_len == 127:
-                        ext = conn.recv(8)
+                        ext = _recv_exact(conn, 8)
+                        if len(ext) < 8:
+                            break
                         payload_len = struct.unpack(">Q", ext)[0]
+                    if payload_len > 65536:
+                        # Reject oversized client frames to prevent memory exhaustion DoS
+                        break
                     if masked:
-                        conn.recv(4)  # masking key — discard
+                        if len(_recv_exact(conn, 4)) < 4:
+                            break
                     if payload_len > 0:
-                        conn.recv(payload_len)  # payload — discard (server ignores client frames)
+                        if len(_recv_exact(conn, payload_len)) < payload_len:
+                            break
                 except socket.timeout:
                     # Send a ping (opcode 0x89, empty payload) to keep alive
                     try:
@@ -501,9 +542,25 @@ class BrokerHTTPHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
 
+    def _require_control_auth(self, strict_loopback: bool = False) -> bool:
+        client_ip = self.client_address[0] if self.client_address else ""
+        token = (self.headers.get("X-Air2Shell-Token") or "").strip()
+        if token and secrets.compare_digest(token, BROKER_TOKEN):
+            return True
+        if _is_loopback(client_ip):
+            return True
+        self._send_json(403, {
+            "ok": False,
+            "error": "Forbidden: control-plane API requires localhost or valid X-Air2Shell-Token header.",
+        })
+        return False
+
     def do_POST(self):
         global CURRENT_LAB_MODE
         path = urllib.parse.urlparse(self.path).path
+        if path != "/api/dns/submit":
+            if not self._require_control_auth(strict_loopback=path.startswith("/api/terminal/")):
+                return
 
         # --- Unified Module Lifecycle API ---
         if path == "/api/modules/stop_all":
@@ -820,6 +877,8 @@ class BrokerHTTPHandler(BaseHTTPRequestHandler):
                 "status": "ok",
                 "pid": os.getpid(),
                 "pty_supported": PTY_MANAGER.is_supported(),
+                "sim_mode": SIM_MODE,
+                "ws_port": _WS_PORT,
             })
 
         # --- Unified Module & System APIs ---
@@ -952,7 +1011,22 @@ class BrokerHTTPHandler(BaseHTTPRequestHandler):
 
         # --- WebSocket port discovery ---
         if path == "/api/ws_port":
-            return self._send_json(200, {"ws_port": _WS_PORT})
+            return self._send_json(200, {"ws_port": _WS_PORT, "sim_mode": SIM_MODE, "portal_port": _PORTAL_PORT})
+
+        # --- Purple-Team Defense Verification & Academic Report Export ---
+        if path == "/api/defense/verify":
+            return self._send_json(200, build_defense_verification())
+
+        if path == "/api/report/export":
+            report = build_lab_report()
+            body = json.dumps(report, indent=2, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="air2shell_lab_report.json"')
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
 
         self._send_json(404, {"error": f"Not found: {path}"})
 
@@ -1088,16 +1162,197 @@ def daemonize_posix(log_file: str) -> None:
 _WS_PORT: int = 8081
 
 
+
+
+# ---------------------------------------------------------------------------
+# Purple-Team Defense Verification, Academic Export & Simulation Mode
+# ---------------------------------------------------------------------------
+
+def build_defense_verification() -> Dict[str, Any]:
+    """Compute live blue-team defense indicators from current telemetry and host state."""
+    ssid_to_bssids: Dict[str, list] = {}
+    with LIVE_APS_LOCK:
+        for bssid, ap in LIVE_APS.items():
+            ssid = (ap.get("ssid") or "").strip()
+            if ssid and ssid != "Unknown":
+                ssid_to_bssids.setdefault(ssid, []).append(bssid)
+    duplicate_ssids = [
+        {"ssid": ssid, "bssids": sorted(set(bssids))}
+        for ssid, bssids in ssid_to_bssids.items()
+        if len(set(bssids)) > 1
+    ]
+
+    mac_to_ips: Dict[str, list] = {}
+    hosts = ARP_ENGINE.list_hosts() if ARP_ENGINE else []
+    for h in hosts:
+        mac = (h.get("mac") or "").lower()
+        ip = h.get("ip") or ""
+        if mac and ip:
+            mac_to_ips.setdefault(mac, []).append(ip)
+    arp_anomalies = [
+        {"mac": mac, "ips": sorted(set(ips))}
+        for mac, ips in mac_to_ips.items()
+        if len(set(ips)) > 1
+    ]
+
+    ip_forward_val = "unknown"
+    ipf_path = "/proc/sys/net/ipv4/ip_forward"
+    if os.path.isfile(ipf_path):
+        try:
+            with open(ipf_path, "r", encoding="utf-8") as f:
+                ip_forward_val = f.read().strip()
+        except Exception:
+            pass
+
+    cfg = CONFIG_STORE.read_config() if CONFIG_STORE else {}
+    return {
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "sim_mode": SIM_MODE,
+        "checks": {
+            "duplicate_ssid_alert": len(duplicate_ssids) > 0,
+            "duplicate_ssids": duplicate_ssids,
+            "arp_spoof_alert": len(arp_anomalies) > 0,
+            "arp_anomalies": arp_anomalies,
+            "ip_forward": ip_forward_val,
+            "dns_target_domain": cfg.get("DNS_TARGET_DOMAIN", "portal.lab"),
+            "dns_captive_all": cfg.get("DNS_CAPTIVE_ALL", "0") == "1",
+        },
+        "mitigations": [
+            {"layer": "802.11 Wireless", "control": "WPA3-SAE + PMF (802.11w)", "verifies": "Blocks forged Deauth/Disassoc frames & Evil Twin downgrade"},
+            {"layer": "DNS / Application", "control": "DoH / DoT + DNSSEC + HTTPS/HSTS", "verifies": "Prevents local port-53 DNS override & flags mismatched TLS certs"},
+            {"layer": "Layer 2 / LAN", "control": "Dynamic ARP Inspection (DAI) + arpwatch + Static ARP", "verifies": "Detects IP-to-MAC flip-flop & blocks gratuitous ARP poisoning"},
+        ],
+    }
+
+
+def build_lab_report() -> Dict[str, Any]:
+    """Generate a structured JSON evidence bundle for university lab assignments."""
+    with LIVE_APS_LOCK:
+        aps = list(LIVE_APS.values())
+    return {
+        "platform": "Air2Shell Academic Network Security Lab",
+        "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "sim_mode": SIM_MODE,
+        "defense_verification": build_defense_verification(),
+        "discovered_access_points": aps,
+        "modules": PROC_MANAGER.list_statuses() if PROC_MANAGER else [],
+        "recent_events_count": len(RING_BUFFER.snapshot()),
+    }
+
+
+class PortalHTTPHandler(BaseHTTPRequestHandler):
+    """
+    Isolated, read-only Captive / Awareness Portal listener.
+    Intentionally exposes ZERO control-plane, terminal, module, or config APIs.
+    """
+    def log_message(self, format, *args):
+        pass
+
+    def do_GET(self):
+        cloned_path = os.path.join(OUTPUTS_DIR, "dns", "cloned_portal.html")
+        if os.path.isfile(cloned_path):
+            with open(cloned_path, "rb") as f:
+                body = f.read()
+        else:
+            body = DEFAULT_AWARENESS_HTML.encode("utf-8")
+        try:
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+
+
+def _sim_telemetry_loop():
+    """
+    Synthetic educational telemetry stream (--sim mode).
+    Lets students run the full SOC dashboard & defense verification on any laptop
+    without root privileges or monitor-mode USB Wi-Fi hardware.
+    """
+    sim_aps = [
+        {"bssid": "02:aa:11:22:33:01", "ssid": "Lab-Awareness-Test", "channel": 6, "rssi": -42, "security": "WPA3-PMF"},
+        {"bssid": "02:aa:11:22:33:99", "ssid": "Lab-Awareness-Test", "channel": 6, "rssi": -38, "security": "OPEN (ROGUE)"},
+        {"bssid": "02:bb:44:55:66:02", "ssid": "Campus-Edu-5G", "channel": 11, "rssi": -61, "security": "WPA2-Enterprise"},
+        {"bssid": "02:cc:77:88:99:03", "ssid": "IoT-Sensor-Lab", "channel": 1, "rssi": -74, "security": "WPA2-PSK"},
+    ]
+    tick = 0
+    while RUNNING:
+        tick += 1
+        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        for ap in sim_aps:
+            jitter = random.randint(-3, 3)
+            fps = random.randint(12, 48)
+            deauth = random.randint(8, 22) if (tick % 6 == 0 and ap["bssid"].endswith("99")) else 0
+            rec = {
+                "module": "wifi_dsp",
+                "event": "airborne_metrics",
+                "timestamp": ts,
+                "interface": "sim0",
+                "bssid": ap["bssid"],
+                "ssid": ap["ssid"],
+                "channel": ap["channel"],
+                "rssi_avg": ap["rssi"] + jitter,
+                "frame_rate_fps": fps,
+                "data_rate_kbps": round(fps * 1.8, 1),
+                "beacons": random.randint(5, 10),
+                "mgt_frames": random.randint(6, 15) + deauth,
+                "auth_deauth_disassoc": deauth,
+                "anomaly": "DEAUTH_SURGE" if deauth > 0 else None,
+                "security": ap["security"],
+                "simulated": True,
+            }
+            with LIVE_APS_LOCK:
+                LIVE_APS[ap["bssid"]] = dict(rec)
+            broadcast_event(rec)
+
+        if tick % 2 == 0:
+            qname = "portal.lab" if tick % 4 == 0 else "cloudflare-dns.com"
+            matched = qname == "portal.lab"
+            broadcast_event({
+                "module": "dns",
+                "event": "dns_query",
+                "timestamp": ts,
+                "interface": "sim0",
+                "direction": "query",
+                "client_ip": "192.168.4.52",
+                "qname": qname,
+                "record_type": "A",
+                "resolved_ip": "192.168.4.1" if matched else "1.1.1.1 (DoH Verified)",
+                "target_matched": matched,
+                "simulated": True,
+            })
+
+        if tick % 3 == 0:
+            broadcast_event({
+                "module": "arp",
+                "event": "arp_neighbor_entry",
+                "timestamp": ts,
+                "interface": "sim0",
+                "ip": "192.168.4.1",
+                "mac": "02:aa:11:22:33:99" if tick % 6 == 0 else "02:aa:11:22:33:01",
+                "state": "REACHABLE",
+                "simulated": True,
+            })
+        time.sleep(1.5)
+
+
 def main():
-    global RUNNING, _WS_PORT
+    global RUNNING, _WS_PORT, SIM_MODE, _PORTAL_PORT
     parser = argparse.ArgumentParser(description="Air2Shell Unified Telemetry & Process Broker")
     parser.add_argument("--host", default="127.0.0.1", help="Host address to bind (default: 127.0.0.1)")
     parser.add_argument("--port", type=int, default=8080, help="Port to bind (default: 8080)")
     parser.add_argument("--daemon", action="store_true", help="Run detached as background daemon (POSIX)")
     parser.add_argument("--stop-daemon", action="store_true", help="Stop running daemon cleanly")
+    parser.add_argument("--sim", action="store_true", help="Run in hardware-free academic simulation mode")
+    parser.add_argument("--portal-host", default="0.0.0.0", help="Isolated awareness portal bind host")
+    parser.add_argument("--portal-port", type=int, default=0, help="Optional isolated awareness portal port (0=disabled)")
     args = parser.parse_args()
 
     _WS_PORT = args.port + 1
+    SIM_MODE = bool(args.sim)
+    _PORTAL_PORT = int(args.portal_port or 0)
 
     cfg_store = ConfigStore(LAB_ROOT)
 
@@ -1127,6 +1382,18 @@ def main():
         os.makedirs(os.path.dirname(stream_path), exist_ok=True)
 
     CONFIG_STORE.write_broker_pid(os.getpid(), args.host, args.port)
+    _write_broker_token(LAB_ROOT, BROKER_TOKEN)
+    if SIM_MODE:
+        threading.Thread(target=_sim_telemetry_loop, daemon=True, name="sim-telemetry").start()
+        print("[INFO] Air2Shell Simulation Mode (--sim) ACTIVE — streaming synthetic lab telemetry.")
+    portal_server = None
+    if _PORTAL_PORT > 0:
+        try:
+            portal_server = ThreadingHTTPServer((args.portal_host, _PORTAL_PORT), PortalHTTPHandler)
+            threading.Thread(target=portal_server.serve_forever, daemon=True, name="portal-http").start()
+            print(f"[INFO] Isolated Awareness Portal running on http://{args.portal_host}:{_PORTAL_PORT}")
+        except OSError as pe:
+            print(f"[WARN] Could not start isolated portal server on {args.portal_host}:{_PORTAL_PORT}: {pe}")
 
     # Start WebSocket server on port+1
     ws_server = WebSocketServer(args.host, _WS_PORT)

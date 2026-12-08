@@ -17,6 +17,13 @@ from .error_log import ErrorManager
 from .dependencies import DependencyChecker
 
 
+ALLOWED_ENV_OVERRIDES = frozenset({
+    "LAB_IFACE", "MON_IFACE", "WAN_IFACE", "AP_IFACE",
+    "TARGET_SSID", "TARGET_BSSID", "TARGET_CHANNEL",
+    "TARGET_CLIENT", "TARGET_CLIENT_IP", "GATEWAY_IP",
+    "DNS_TARGET_DOMAIN", "DNS_LOCAL_IP", "DNS_CAPTIVE_ALL",
+})
+
 def _is_pid_alive(pid: int) -> bool:
     if not pid or pid <= 0:
         return False
@@ -239,14 +246,17 @@ class ProcessManager:
         except Exception:
             pass
 
-    def _read_log_tail(self, module_id: str, lines: int = 15) -> str:
+    def _read_log_tail(self, module_id: str, lines: int = 15, max_bytes: int = 65536) -> str:
         log_path = os.path.join(self.logs_dir, f"{module_id}.log")
         if not os.path.exists(log_path):
             return ""
         try:
-            with open(log_path, "r", encoding="utf-8", errors="ignore") as f:
-                all_lines = f.readlines()
-            return "".join(all_lines[-lines:]).strip()
+            with open(log_path, "rb") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - max_bytes), os.SEEK_SET)
+                chunk = f.read().decode("utf-8", errors="ignore")
+            return "\n".join(chunk.splitlines()[-lines:]).strip()
         except Exception:
             return ""
 
@@ -505,8 +515,9 @@ class ProcessManager:
             child_env.update(self.config_store.read_config())
             if env_overrides:
                 for k, v in env_overrides.items():
-                    if v is not None:
-                        child_env[str(k)] = str(v)
+                    key = str(k).strip()
+                    if key in ALLOWED_ENV_OVERRIDES and v is not None:
+                        child_env[key] = str(v)
 
             # Self-healing: resolve live wireless/network interfaces if configured ones are stale
             if os.name == "posix":
@@ -617,7 +628,7 @@ class ProcessManager:
                             os.kill(pid, signal.SIGTERM)
 
                     # Wait briefly for graceful trap cleanup
-                    deadline = time.time() + 1.5
+                    deadline = time.time() + 5.0
                     while time.time() < deadline and _is_pid_alive(pid):
                         if mp.proc and mp.proc.poll() is not None:
                             break

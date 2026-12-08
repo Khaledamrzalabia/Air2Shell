@@ -10,7 +10,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LAB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG_FILE="$LAB_ROOT/config.env"
-[ -f "$CONFIG_FILE" ] && set -a && . "$CONFIG_FILE" && set +a
+# Loaded via a2s_load_config below so API env_overrides are preserved
 
 OUTPUT_DIR="$LAB_ROOT/outputs/dns"
 LOG_FILE="$OUTPUT_DIR/dns_lab.log"
@@ -22,6 +22,7 @@ mkdir -p "$OUTPUT_DIR"
 
 # Shared helpers: log, a2s_now, a2s_require_root, a2s_require_cmds, a2s_load_config.
 . "$LAB_ROOT/core/lib.sh"
+a2s_load_config
 
 # 1. Root privilege check
 if [ "$(id -u)" -ne 0 ]; then
@@ -236,7 +237,10 @@ DNSMASQ_PID=$!
 
             is_target=false
             resolved_ip="forwarded"
-            if [ -n "$DNS_TARGET_DOMAIN" ] && [[ "$qname" == *"$DNS_TARGET_DOMAIN"* ]]; then
+            if [ "${DNS_CAPTIVE_ALL:-0}" = "1" ]; then
+                is_target=true
+                resolved_ip="$DNS_LOCAL_IP"
+            elif [ -n "$DNS_TARGET_DOMAIN" ] && [[ "$qname" == *"$DNS_TARGET_DOMAIN"* ]]; then
                 is_target=true
                 resolved_ip="$DNS_LOCAL_IP"
             fi

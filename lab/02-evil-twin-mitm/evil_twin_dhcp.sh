@@ -18,11 +18,9 @@ STREAM_FILE="$OUTPUT_DIR/traffic_stream.jsonl"
 
 mkdir -p "$OUTPUT_DIR"
 
-if [ -f "$CONFIG_FILE" ]; then
-    set -a
-    . "$CONFIG_FILE"
-    set +a
-fi
+# shellcheck disable=SC1090
+. "$LAB_ROOT/core/lib.sh"
+a2s_load_config
 
 if [ "$(id -u)" -ne 0 ]; then
     echo "[!] Root privileges required to start AP and DHCP service." >&2
@@ -148,6 +146,14 @@ cleanup() {
 
     ip addr flush dev "$AP_IFACE" 2>/dev/null || true
     ip addr flush dev at0 2>/dev/null || true
+    if command -v iw >/dev/null 2>&1 && [ -d "/sys/class/net/$AP_IFACE" ]; then
+        ip link set "$AP_IFACE" down 2>/dev/null || true
+        iw dev "$AP_IFACE" set type managed 2>/dev/null || true
+        ip link set "$AP_IFACE" up 2>/dev/null || true
+    fi
+    if command -v nmcli >/dev/null 2>&1; then
+        nmcli dev set "$AP_IFACE" managed yes 2>/dev/null || true
+    fi
     rm -f "$AP_CONF" "$DHCP_CONF"
     echo "[+] Awareness AP stopped."
     exit 0

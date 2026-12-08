@@ -32,16 +32,56 @@ a2s_require_root() {
     fi
 }
 
-# Source lab/config.env into the (exported) environment if present.
-# Uses CONFIG_FILE when set, else "$LAB_ROOT/config.env".
+# Safely load lab/config.env as defaults WITHOUT overwriting non-empty
+# environment variables (so API/ProcessManager env_overrides always take precedence).
+# Parses KEY="VALUE" without executing arbitrary shell code.
 a2s_load_config() {
     local cfg="${CONFIG_FILE:-${LAB_ROOT:-.}/config.env}"
-    if [ -f "$cfg" ]; then
-        set -a
-        # shellcheck disable=SC1090
-        . "$cfg"
-        set +a
-    fi
+    [ -f "$cfg" ] || return 0
+    local line key val
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        [[ -z "$line" || "$line" =~ ^[[:space:]]*# || "$line" != *=* ]] && continue
+        key="${line%%=*}"
+        val="${line#*=}"
+        key="${key#"${key%%[![:space:]]*}"}"
+        key="${key%"${key##*[![:space:]]}"}"
+        [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || continue
+        if [[ "$val" =~ ^\"(.*)\"$ ]]; then
+            val="${BASH_REMATCH[1]}"
+            val="${val//\\\"/\"}"
+            val="${val//\\\\/\\}"
+        elif [[ "$val" =~ ^\'(.*)\'$ ]]; then
+            val="${BASH_REMATCH[1]}"
+        fi
+        if [ -z "${!key:-}" ]; then
+            export "$key=$val"
+        fi
+    done < "$cfg"
+}
+
+# Force-reload lab/config.env (used by interactive menus after editing config).
+a2s_reload_config() {
+    local cfg="${CONFIG_FILE:-${LAB_ROOT:-.}/config.env}"
+    [ -f "$cfg" ] || return 0
+    local line key val
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        [[ -z "$line" || "$line" =~ ^[[:space:]]*# || "$line" != *=* ]] && continue
+        key="${line%%=*}"
+        val="${line#*=}"
+        key="${key#"${key%%[![:space:]]*}"}"
+        key="${key%"${key##*[![:space:]]}"}"
+        [[ "$key" =~ ^[A-Z][A-Z0-9_]*$ ]] || continue
+        if [[ "$val" =~ ^\"(.*)\"$ ]]; then
+            val="${BASH_REMATCH[1]}"
+            val="${val//\\\"/\"}"
+            val="${val//\\\\/\\}"
+        elif [[ "$val" =~ ^\'(.*)\'$ ]]; then
+            val="${BASH_REMATCH[1]}"
+        fi
+        export "$key=$val"
+    done < "$cfg"
 }
 
 # Fail fast (exit 127) if any required command is missing.
@@ -59,7 +99,6 @@ a2s_require_cmds() {
 
 # Echo the first usable lab interface: a non-loopback, non-monitor NIC that is
 # not the configured MON_IFACE; falls back to MON_IFACE, then any non-lo iface.
-# Available for scripts to adopt; existing per-script detection is left intact.
 a2s_autodetect_iface() {
     local iface="" iname
     if [ -d /sys/class/net ]; then

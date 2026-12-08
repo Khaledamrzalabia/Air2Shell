@@ -20,6 +20,26 @@ _VALID_KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _UNSAFE_SHELL_CHARS = re.compile(r"[`$\r\n]")
 
 
+def _unescape_env_value(val: str) -> str:
+    """Reverse the escaping applied when writing double-quoted config.env values."""
+    out = []
+    i = 0
+    n = len(val)
+    while i < n:
+        if val[i] == "\\" and i + 1 < n and val[i + 1] in ('"', "\\"):
+            out.append(val[i + 1])
+            i += 2
+        else:
+            out.append(val[i])
+            i += 1
+    return "".join(out)
+
+
+def _escape_env_value(val: str) -> str:
+    """Escape backslashes and double quotes for safe storage in config.env."""
+    return val.replace("\\", "\\\\").replace('"', '\\"')
+
+
 class ConfigStore:
     def __init__(self, lab_root: str):
         self.lab_root = os.path.abspath(lab_root)
@@ -33,15 +53,12 @@ class ConfigStore:
 
     @contextmanager
     def _cross_process_lock(self):
-        """Exclusive lock shared across processes (broker + the run_lab_demo helper,
-        which both import ConfigStore). The in-process RLock alone cannot stop two
-        separate processes doing read-modify-write on config.env at once, which can
-        lose an update. No-op where fcntl is unavailable (Windows dev)."""
+        """Exclusive lock shared across processes (broker + helper scripts)."""
         if not _HAS_FCNTL:
             yield
             return
         os.makedirs(self.run_dir, exist_ok=True)
-        f = open(self._lock_path, "w", encoding="utf-8")
+        f = open(self._lock_path, "a+", encoding="utf-8")
         try:
             fcntl.flock(f, fcntl.LOCK_EX)
             yield
@@ -53,7 +70,7 @@ class ConfigStore:
             f.close()
 
     def read_config(self) -> Dict[str, str]:
-        """Read config.env as an ordered key-value dictionary."""
+        """Read config.env as an ordered key-value dictionary (unescaped)."""
         with self._lock:
             cfg: Dict[str, str] = {}
             if not os.path.exists(self.config_path):
@@ -66,16 +83,16 @@ class ConfigStore:
                     k, v = line.split("=", 1)
                     key = k.strip()
                     val = v.strip()
-                    if (val.startswith('"') and val.endswith('"')) or (
-                        val.startswith("'") and val.endswith("'")
-                    ):
+                    if val.startswith('"') and val.endswith('"') and len(val) >= 2:
+                        val = _unescape_env_value(val[1:-1])
+                    elif val.startswith("'") and val.endswith("'") and len(val) >= 2:
                         val = val[1:-1]
                     if key:
                         cfg[key] = val
             return cfg
 
     def update_config(self, updates: Dict[str, Any]) -> Dict[str, str]:
-        """Atomically update config.env with strict key/value sanitization to prevent command injection."""
+        """Atomically update config.env with strict key/value sanitization and no double-escaping."""
         with self._lock, self._cross_process_lock():
             cfg = self.read_config()
             for k, v in updates.items():
@@ -88,13 +105,12 @@ class ConfigStore:
                     raw_val = str(v).strip()
                     if _UNSAFE_SHELL_CHARS.search(raw_val):
                         raise ValueError(f"Unsafe shell characters rejected for key {key}")
-                    clean_val = raw_val.replace("\\", "\\\\").replace('"', '\\"')
-                    cfg[key] = clean_val
+                    cfg[key] = raw_val
 
             tmp_path = f"{self.config_path}.tmp"
             with open(tmp_path, "w", encoding="utf-8", newline="\n") as f:
                 for k, v in cfg.items():
-                    f.write(f'{k}="{v}"\n')
+                    f.write(f'{k}="{_escape_env_value(v)}"\n')
             os.replace(tmp_path, self.config_path)
             return cfg
 

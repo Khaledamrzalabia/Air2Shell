@@ -33,7 +33,7 @@ for arg in "$@"; do
                 echo -e "\033[1;31m[-] Root required: sudo $0 --install\033[0m" >&2
                 exit 1
             fi
-            chmod +x "$LAB_ROOT/air2shell.sh"
+            find "$LAB_ROOT" -name "*.sh" -exec chmod +x {} +
             ln -sf "$LAB_ROOT/air2shell.sh" /usr/bin/air2shell 2>/dev/null || ln -sf "$LAB_ROOT/air2shell.sh" /usr/local/bin/air2shell
             echo -e "\033[1;32m[+] Installed globally. Run: sudo air2shell\033[0m"
             exit 0
@@ -63,8 +63,10 @@ if [ "$NO_TMUX" -eq 0 ] && [ -z "${AIR2SHELL_IN_TMUX:-}" ] && command -v tmux >/
     if tmux has-session -t "$TMUX_SESSION" 2>/dev/null; then
         exec tmux attach-session -t "$TMUX_SESSION"
     fi
+    _a2s_args=""
+    for _a in "$@"; do _a2s_args+=" $(printf '%q' "$_a")"; done
     tmux new-session -d -s "$TMUX_SESSION" -n "COMMAND" \
-        "AIR2SHELL_IN_TMUX=1 bash '$LAB_ROOT/air2shell.sh' $*"
+        "AIR2SHELL_IN_TMUX=1 bash $(printf '%q' "$LAB_ROOT/air2shell.sh")${_a2s_args}"
     # Load the organized tmux configuration (status bar, colored pane borders, mouse).
     if [ -f "$LAB_ROOT/core/tmux.conf" ]; then
         tmux source-file -t "$TMUX_SESSION" "$LAB_ROOT/core/tmux.conf" 2>/dev/null || true
@@ -146,7 +148,7 @@ ensure_daemon_running() {
         return 0
     fi
     printf "${C_CYAN}[*] Starting Air2Shell background daemon...${C_RST}\n"
-    python3 "$LAB_ROOT/collector-ui/stream_broker.py" --host "0.0.0.0" --port "8080" --daemon
+    python3 "$LAB_ROOT/collector-ui/stream_broker.py" --host "127.0.0.1" --port "8080" --daemon
     local tries=0
     while [ $tries -lt 15 ]; do
         if api_get "/health" >/dev/null; then
@@ -216,11 +218,23 @@ start_hud_sync() {
     HUD_SYNC_PID=$!
 }
 
+SKIP_DISARM_ON_EXIT=0
 cleanup_cli() {
     if [ -n "$HUD_SYNC_PID" ] && kill -0 "$HUD_SYNC_PID" 2>/dev/null; then
         kill "$HUD_SYNC_PID" 2>/dev/null || true
     fi
-    bash "$LAB_ROOT/core/lab_disarm.sh" >/dev/null 2>&1 || true
+    if [ "$SKIP_DISARM_ON_EXIT" -eq 0 ]; then
+        bash "$LAB_ROOT/core/lab_disarm.sh" >/dev/null 2>&1 || true
+    fi
+}
+
+detach_cli() {
+    SKIP_DISARM_ON_EXIT=1
+    printf "\n${C_CYAN}[*] Detaching CLI — daemon & Web Dashboard remain live at %s${C_RST}\n" "$BROKER_URL"
+    if [ -n "${TMUX:-}" ]; then
+        tmux detach-client 2>/dev/null || true
+    fi
+    exit 0
 }
 trap cleanup_cli EXIT SIGINT SIGTERM SIGHUP
 
@@ -416,7 +430,7 @@ def badge(mid, color):
     return f"{SLATE}○ IDLE{RST}"
 
 daemon_str = f"{GREEN}ONLINE{RST} {SLATE}http://127.0.0.1:8080{RST}" if online else f"{RED}OFFLINE{RST}"
-pane_str = f"{GREEN}FLOATING GUI HUD WINDOWS (AUTO-POP){RST}"
+pane_str = f"{GREEN}TMUX MULTI-PANE HUD{RST}" if tmux_on else f"{CYAN}STANDALONE CLI + WEB SOC{RST}"
 
 print(f"{B}{RED}AIR2SHELL{RST} {SLATE}// TACTICAL RF & CYBER OPS COMMAND DECK{RST}")
 print(f"{SLATE}────────────────────────────────────────────────────────────────────{RST}")
@@ -425,15 +439,15 @@ print(f" {SLATE}IFACE :{RST} {CYAN}{mon}{RST} / {CYAN}{lab_if}{RST}   {SLATE}TAR
 print(f"{SLATE}────────────────────────────────────────────────────────────────────{RST}")
 
 rows = [
-    ("STAGE 1: ⌖ AIRBORNE RECON & SNIPER TARGETING", [
+    ("STAGE 1: AIRBORNE RECON & TARGETING", [
         ("1", "dsp_stream",   "2.4GHz RF DSP Spectrum Radar", CYAN,   "CYAN HUD"),
         ("2", "wifi_stream",  "Airborne Interface Telemetry ", CYAN,   "CYAN HUD"),
     ]),
-    ("STAGE 2: ⚡ SURGICAL DEAUTH & DISCONNECTION", [
+    ("STAGE 2: 802.11 MANAGEMENT & DISCONNECTION", [
         ("3", "frame_runner", "Surgical Deauth Frame Injection", RED,  "RED HUD"),
         ("4", "lab_demo",     "Combined Attack Pipeline        ", RED,  "RED HUD"),
     ]),
-    ("STAGE 3: ☠ ROGUE EVIL TWIN & HARVEST LURE", [
+    ("STAGE 3: AWARENESS AP & DNS REDIRECTION", [
         ("5", "evil_twin",    "Rogue AP Gateway + DHCP Trap ", AMBER,  "AMBER HUD"),
         ("6", "dns_service",  "DNS Spoofer & Portal Redirect", PURPLE, "PURPLE HUD"),
         ("7", "dns_stream",   "Port 53 Live Query Sniffer   ", PURPLE, "PURPLE HUD"),
@@ -504,7 +518,7 @@ while true; do
             ;;
         e|E) view_errors_log ;;
         d|D) check_dependencies ;;
-        q|Q) full_shutdown_daemon ;;
+        q|Q) detach_cli ;;
         x|X) full_shutdown_daemon ;;
         "") ;; # Enter simply refreshes live statuses
         *) ;;

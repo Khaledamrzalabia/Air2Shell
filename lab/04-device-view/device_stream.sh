@@ -9,7 +9,7 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 LAB_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 CONFIG_FILE="$LAB_ROOT/config.env"
-[ -f "$CONFIG_FILE" ] && set -a && . "$CONFIG_FILE" && set +a
+
 
 OUTPUT_DIR="$LAB_ROOT/outputs/device"
 STREAM_FILE="$OUTPUT_DIR/device_stream.jsonl"
@@ -21,6 +21,7 @@ mkdir -p "$OUTPUT_DIR"
 
 # Shared helpers: log, a2s_now, a2s_require_root, a2s_require_cmds, a2s_load_config.
 . "$LAB_ROOT/core/lib.sh"
+a2s_load_config
 
 if ! command -v adb >/dev/null 2>&1 || ! command -v jq >/dev/null 2>&1; then
     log "ERROR" "'adb' and 'jq' are required for device telemetry monitoring."

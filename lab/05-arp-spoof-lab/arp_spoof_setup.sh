@@ -16,11 +16,9 @@ STREAM_FILE="$OUTPUT_DIR/arp_stream.jsonl"
 mkdir -p "$OUTPUT_DIR"
 
 # 1. Cleanly source lab/config.env when present
-if [ -f "$CONFIG_FILE" ]; then
-    set -a
-    . "$CONFIG_FILE"
-    set +a
-fi
+# shellcheck disable=SC1090
+. "$LAB_ROOT/core/lib.sh"
+a2s_load_config
 
 # Shared reference-counted ip_forward guard (coordinates with net_forward so the
 # victim never loses connectivity when the two modules stop in any order).
